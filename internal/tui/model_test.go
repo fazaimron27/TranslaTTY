@@ -85,7 +85,7 @@ func TestInitLoadsHistory(t *testing.T) {
 	m := &historyModel{Model: New(cfg, svc, nil), seen: seen, once: &sync.Once{}}
 
 	p := tea.NewProgram(m,
-		tea.WithInput(gatedInput{gate: seen, reader: strings.NewReader("q")}),
+		tea.WithInput(gatedInput{gate: seen, reader: strings.NewReader("\x03")}),
 		tea.WithWindowSize(80, 24),
 		tea.WithOutput(io.Discard),
 	)

@@ -118,6 +118,11 @@ type Model struct {
 	// Formality is the formality requested for the next translation.
 	Formality string
 
+	// LanguagePickerOpen reports whether the language picker overlay is
+	// showing. The picker itself lands in a later task; for now the Ctrl+L
+	// shortcut only toggles this flag.
+	LanguagePickerOpen bool
+
 	// History holds recent translations, newest first.
 	History []store.Translation
 	// HistoryIndex is the selected row of the history pane.
@@ -168,6 +173,10 @@ func New(cfg *config.Config, svc *translate.Service, clip ClipboardWriter) *Mode
 
 	m.Source = textarea.New()
 	m.Source.SetValue("")
+	// The source pane owns the keyboard at startup, so focus the editor
+	// right away. The cursor-blink command Focus returns is cosmetic and is
+	// left to the view pass.
+	m.Source.Focus()
 
 	m.TranslationView = viewport.New(
 		viewport.WithWidth(defaultWidth),
@@ -193,8 +202,8 @@ func (m *Model) loadHistoryCmd() tea.Cmd {
 	}
 }
 
-// Update routes messages to the panes and model state. Keyboard and mouse
-// handling beyond quit and pane forwarding lands in later tasks.
+// Update routes messages to the panes and model state. Keyboard handling
+// lives in handleKey (keys.go); mouse hit-testing lands in a later task.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 
@@ -204,20 +213,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.PaneRegions = computePaneRegions(msg.Width, msg.Height)
 		m.resizePanes()
 
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "q", "ctrl+c":
-			return m, tea.Quit
-		}
-		// Forward unhandled keys to the focused pane.
-		switch m.Focus {
-		case FocusSource:
-			m.Source, cmd = m.Source.Update(msg)
-		case FocusTarget:
-			m.TranslationView, cmd = m.TranslationView.Update(msg)
-		case FocusHistory:
-			// History navigation is wired up in a later task.
-		}
+	case tea.KeyPressMsg:
+		return m.handleKey(msg)
 
 	case historyLoadedMsg:
 		if msg.Err != nil {
