@@ -56,17 +56,13 @@ func versionLine() string {
 	return "translattey " + version
 }
 
-// runTUI loads the config, opens the translation cache, and runs the TUI.
-// The config error is rendered through config.FormatError so a missing or
-// malformed config.env produces one friendly line instead of a stack trace.
+// runTUI opens and migrates the translation cache, loads the language catalog
+// from the database, loads the config, and runs the TUI. The database opens
+// first because its migration seeds the languages table that config validation
+// (languages.ValidSource/ValidTarget) reads. The config error is rendered
+// through config.FormatError so a missing or malformed config.env produces one
+// friendly line instead of a stack trace.
 func runTUI() error {
-	cfg, err := config.Load()
-	if err != nil {
-		return fmt.Errorf("%s", config.FormatError(err))
-	}
-
-	warnInsecurePermissions()
-
 	dbPath, err := paths.DBFile()
 	if err != nil {
 		return fmt.Errorf("resolve database path: %w", err)
@@ -76,6 +72,17 @@ func runTUI() error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer st.Close()
+
+	if err := languages.LoadCatalog(st.DB()); err != nil {
+		return fmt.Errorf("load language catalog: %w", err)
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("%s", config.FormatError(err))
+	}
+
+	warnInsecurePermissions()
 
 	svc := &translate.Service{
 		Config: cfg,
@@ -93,9 +100,25 @@ func runTUI() error {
 	return nil
 }
 
-// runSyncLanguages refreshes internal/languages/catalog.go from the DeepL
-// API, mirroring FluenTUI's mix fluentui.sync_languages.
+// runSyncLanguages refreshes the database's language catalog from the DeepL
+// API, mirroring FluenTUI's mix fluentui.sync_languages. The database opens
+// first so its migration seeds the languages table, then the fetched catalogs
+// replace the table's contents via sync.UpsertLanguages.
 func runSyncLanguages() error {
+	dbPath, err := paths.DBFile()
+	if err != nil {
+		return fmt.Errorf("resolve database path: %w", err)
+	}
+	st, err := store.Open(dbPath)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer st.Close()
+
+	if err := languages.LoadCatalog(st.DB()); err != nil {
+		return fmt.Errorf("load language catalog: %w", err)
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("%s", config.FormatError(err))
@@ -116,26 +139,12 @@ func runSyncLanguages() error {
 		return fmt.Errorf("fetch source languages: %w", err)
 	}
 
-	outPath, err := catalogOutputPath()
-	if err != nil {
-		return err
-	}
-	if err := sync.WriteCatalog(outPath, targets, sources); err != nil {
+	if err := sync.UpsertLanguages(st.DB(), targets, sources); err != nil {
 		return err
 	}
 
-	fmt.Printf("Updated %s with %d target languages\n", outPath, len(targets))
+	fmt.Printf("Updated language catalog with %d target languages\n", len(targets))
 	return nil
-}
-
-// catalogOutputPath is where sync-languages writes the regenerated catalog.
-// The default matches the repository layout; TRANSLATTEY_CATALOG lets tests
-// and packaging redirect it.
-func catalogOutputPath() (string, error) {
-	if override := os.Getenv("TRANSLATTEY_CATALOG"); override != "" {
-		return override, nil
-	}
-	return sync.DefaultOutput, nil
 }
 
 // warnInsecurePermissions prints a warning when the config file grants group

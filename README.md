@@ -71,13 +71,18 @@ Press `Ctrl+L` to open the language picker for the focused pane. Type to filter 
 
 ## Language catalog sync
 
-To refresh the bundled DeepL language catalog from the API, run:
+The DeepL language catalog lives in the `languages` table of the SQLite
+database (seeded on first run from `internal/languages/catalog.go`). To
+refresh it from the API, run:
 
 ```bash
 translattey sync-languages
 ```
 
-The catalog is written to `internal/languages/catalog.go` in the repository; set `TRANSLATTEY_CATALOG` to redirect the output path.
+The command fetches the target and source languages from DeepL and replaces
+the contents of the `languages` table; codes that DeepL lists only as targets
+are flagged target-only. The compiled `catalog.go` is no longer rewritten by
+the sync.
 
 ## Verify
 

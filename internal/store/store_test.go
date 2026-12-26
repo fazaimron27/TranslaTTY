@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/fazaimron27/TranslaTTY/internal/languages"
 )
 
 // v1Schema is the pre-v2 translations table FluenTUI wrote before the
@@ -111,9 +113,10 @@ func closeStore(t *testing.T, s *Store) {
 	}
 }
 
-// TestOpenCreatesSchemaVersion2 covers the happy path: a database path that
-// does not exist yet comes out migrated to version 2 with all eight columns.
-func TestOpenCreatesSchemaVersion2(t *testing.T) {
+// TestOpenCreatesMigratedSchema covers the happy path: a database path that
+// does not exist yet comes out migrated to the current schema version with
+// all eight translations columns.
+func TestOpenCreatesMigratedSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "translattey.db")
 
 	s, err := Open(path)
@@ -153,6 +156,107 @@ func TestOpenCreatesSchemaVersion2(t *testing.T) {
 	).Scan(&name)
 	if err != nil {
 		t.Errorf("translations_cache_idx missing: %v", err)
+	}
+}
+
+// TestMigrationSeedsLanguagesTable covers the v3 migration on a fresh
+// database: the languages table is created with the expected columns and
+// seeded from the compiled catalog.
+func TestMigrationSeedsLanguagesTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "translattey.db")
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open(%q) returned error %v, want nil", path, err)
+	}
+	defer closeStore(t, s)
+
+	// The languages table exists with the expected columns.
+	want := []string{"code", "name", "target_only"}
+	got := columnNames(t, s.db, "languages")
+	if len(got) != len(want) {
+		t.Fatalf("languages has %d columns %v, want %d %v", len(got), got, len(want), want)
+	}
+	for i, name := range want {
+		if got[i] != name {
+			t.Errorf("column %d = %q, want %q", i, got[i], name)
+		}
+	}
+
+	// The table is seeded with the compiled catalog.
+	if got, want := countRows(t, s.db, "languages"), len(languages.Seed()); got != want {
+		t.Errorf("languages row count = %d, want %d", got, want)
+	}
+
+	// Spot-check a source language and a target-only language.
+	var (
+		name string
+		only int
+	)
+	err = s.db.QueryRow(`SELECT name, target_only FROM languages WHERE code = 'EN'`).Scan(&name, &only)
+	if err != nil {
+		t.Fatalf("reading EN row returned error %v, want nil", err)
+	}
+	if name != "English" || only != 0 {
+		t.Errorf("EN row = (%q, %d), want (English, 0)", name, only)
+	}
+
+	err = s.db.QueryRow(`SELECT name, target_only FROM languages WHERE code = 'ZH-HANS'`).Scan(&name, &only)
+	if err != nil {
+		t.Fatalf("reading ZH-HANS row returned error %v, want nil", err)
+	}
+	if name != "Chinese (simplified)" || only != 1 {
+		t.Errorf("ZH-HANS row = (%q, %d), want (Chinese (simplified), 1)", name, only)
+	}
+}
+
+// TestMigrationSeedsLanguagesTableFromV2 covers the upgrade path the design
+// calls out: a v2 database (translations table, user_version 2, no languages
+// table) is migrated to v3 with the languages table created and seeded, and
+// re-running the migration is idempotent.
+func TestMigrationSeedsLanguagesTableFromV2(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "translattey.db")
+
+	// Build a v2 database: the full translations table, user_version = 2, and
+	// deliberately no languages table.
+	db, err := sql.Open(driverName, path)
+	if err != nil {
+		t.Fatalf("sql.Open(%q) returned error %v, want nil", path, err)
+	}
+	if _, err := db.Exec(createTableSQL); err != nil {
+		t.Fatalf("creating v2 translations table returned error %v, want nil", err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 2"); err != nil {
+		t.Fatalf("setting user_version returned error %v, want nil", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Errorf("closing seed database returned error %v, want nil", err)
+	}
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open(%q) returned error %v, want nil", path, err)
+	}
+	defer closeStore(t, s)
+
+	if got := userVersion(t, s.db); got != schemaVersion {
+		t.Errorf("user_version = %d, want %d", got, schemaVersion)
+	}
+
+	// The migration created and seeded the languages table.
+	if got, want := countRows(t, s.db, "languages"), len(languages.Seed()); got != want {
+		t.Errorf("languages row count = %d, want %d", got, want)
+	}
+
+	// Re-opening is idempotent: the seed uses INSERT OR IGNORE, so the rows
+	// are neither duplicated nor errored on a second pass.
+	second, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopening %q returned error %v, want nil", path, err)
+	}
+	defer closeStore(t, second)
+	if got, want := countRows(t, second.db, "languages"), len(languages.Seed()); got != want {
+		t.Errorf("languages row count after reopen = %d, want %d", got, want)
 	}
 }
 
@@ -274,10 +378,10 @@ func TestOpenDeduplicatesRows(t *testing.T) {
 	}
 }
 
-// TestOpenIsIdempotentForVersion2 covers the everyday path: a database this
+// TestOpenIsIdempotentReopen covers the everyday path: a database this
 // package already migrated is reopened without being migrated again, and its
 // rows survive.
-func TestOpenIsIdempotentForVersion2(t *testing.T) {
+func TestOpenIsIdempotentReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "translattey.db")
 
 	first, err := Open(path)
@@ -524,7 +628,8 @@ func TestOpenRejectsUnsupportedSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open(%q) returned error %v, want nil", path, err)
 	}
-	if _, err := db.Exec("PRAGMA user_version = 3"); err != nil {
+	// schemaVersion is 3, so a version-4 database is from a newer build.
+	if _, err := db.Exec("PRAGMA user_version = 4"); err != nil {
 		t.Fatalf("setting user_version returned error %v, want nil", err)
 	}
 	if err := db.Close(); err != nil {
@@ -533,15 +638,15 @@ func TestOpenRejectsUnsupportedSchemaVersion(t *testing.T) {
 
 	_, err = Open(path)
 	if err == nil {
-		t.Fatal("Open succeeded on a version-3 database, want unsupported-version error")
+		t.Fatal("Open succeeded on a version-4 database, want unsupported-version error")
 	}
 
 	var uve *UnsupportedSchemaVersionError
 	if !errors.As(err, &uve) {
 		t.Fatalf("error is %T (%v), want *UnsupportedSchemaVersionError", err, err)
 	}
-	if uve.Version != 3 {
-		t.Errorf("Version = %d, want 3", uve.Version)
+	if uve.Version != 4 {
+		t.Errorf("Version = %d, want 4", uve.Version)
 	}
 	if uve.Supported != schemaVersion {
 		t.Errorf("Supported = %d, want %d", uve.Supported, schemaVersion)

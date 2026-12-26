@@ -18,10 +18,13 @@ import (
 	"path/filepath"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/fazaimron27/TranslaTTY/internal/languages"
 )
 
 // schemaVersion is the PRAGMA user_version this package migrates databases to.
-const schemaVersion = 2
+// Version 3 adds the languages table, which holds the DeepL language catalog.
+const schemaVersion = 3
 
 // driverName is the database/sql name the modernc.org/sqlite driver
 // registers itself under.
@@ -86,6 +89,18 @@ const (
 
 	listHistorySQL = `SELECT ` + translationColumns + ` FROM translations
 	ORDER BY inserted_at DESC, id DESC LIMIT ?`
+
+	// createLanguagesTableSQL is the v3 addition: the DeepL language catalog
+	// lives in the database rather than a compiled Go file.
+	createLanguagesTableSQL = `CREATE TABLE IF NOT EXISTS languages (
+	code TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	target_only INTEGER NOT NULL DEFAULT 0
+)`
+
+	// seedLanguageSQL inserts one catalog row, ignoring a row that is already
+	// present so re-running the migration is a no-op rather than an error.
+	seedLanguageSQL = `INSERT OR IGNORE INTO languages (code, name, target_only) VALUES (?, ?, ?)`
 )
 
 // columnMigrations names the columns added after the original schema, paired
@@ -256,6 +271,11 @@ func (s *Store) Path() string { return s.path }
 // Close releases the database handle. Closing twice returns the error
 // database/sql reports for the second call.
 func (s *Store) Close() error { return s.db.Close() }
+
+// DB returns the underlying database handle. Callers use it for queries that
+// live outside the translation-cache API, such as loading the language
+// catalog via languages.LoadCatalog or refreshing it via sync.UpsertLanguages.
+func (s *Store) DB() *sql.DB { return s.db }
 
 // InsertStatus says whether InsertTranslation wrote a new row or found one
 // already there.
@@ -474,16 +494,24 @@ func migrate(db *sql.DB) error {
 	return nil
 }
 
-// migrateSteps runs the migration body in order: create the table, add any
-// columns the older schema lacks, drop the old index so the deduplicated table
-// can be re-indexed, collapse duplicate cache entries, recreate the index, and
-// stamp the version.
+// migrateSteps runs the migration body in order: create the translations
+// table, add any columns the older schema lacks, create and seed the languages
+// table, drop the old index so the deduplicated table can be re-indexed,
+// collapse duplicate cache entries, recreate the index, and stamp the version.
 func migrateSteps(tx *sql.Tx) error {
 	if _, err := tx.Exec(createTableSQL); err != nil {
 		return &MigrateError{Step: "create translations table", Err: err}
 	}
 
 	if err := addMissingColumns(tx); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(createLanguagesTableSQL); err != nil {
+		return &MigrateError{Step: "create languages table", Err: err}
+	}
+
+	if err := seedLanguages(tx); err != nil {
 		return err
 	}
 
@@ -499,6 +527,22 @@ func migrateSteps(tx *sql.Tx) error {
 	for _, s := range steps {
 		if _, err := tx.Exec(s.stmt); err != nil {
 			return &MigrateError{Step: s.step, Err: err}
+		}
+	}
+	return nil
+}
+
+// seedLanguages inserts the compiled catalog seed rows into the languages
+// table. Each row uses INSERT OR IGNORE, so a database that already holds the
+// rows (a re-run of the migration) neither duplicates nor errors.
+func seedLanguages(tx *sql.Tx) error {
+	for _, row := range languages.Seed() {
+		flag := 0
+		if row.TargetOnly {
+			flag = 1
+		}
+		if _, err := tx.Exec(seedLanguageSQL, row.Code, row.Name, flag); err != nil {
+			return &MigrateError{Step: "seed languages", Err: err}
 		}
 	}
 	return nil

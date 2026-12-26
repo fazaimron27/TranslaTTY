@@ -1,6 +1,12 @@
 package languages
 
-import "testing"
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+
+	_ "modernc.org/sqlite"
+)
 
 // codes extracts the code field from a slice of languages, for readability in
 // test assertions.
@@ -195,5 +201,110 @@ func TestAllIsNotAliasedToCatalog(t *testing.T) {
 
 	if catalog[0].Code == "MUTATED" {
 		t.Error("All() returned a slice aliasing the catalog; callers can corrupt package state")
+	}
+}
+
+// TestLoadCatalogPopulatesPackage covers the DB-backed loader: LoadCatalog
+// reads the languages table into the package state, and the pure functions
+// report the seeded catalog. The table is seeded from the compiled catalog,
+// mirroring what the store migration does.
+func TestLoadCatalogPopulatesPackage(t *testing.T) {
+	// Preserve the compiled package state so later tests are unaffected.
+	origCatalog, origTargetOnly := catalog, targetOnlyCodes
+	defer func() {
+		catalog, targetOnlyCodes = origCatalog, origTargetOnly
+	}()
+
+	seed := Seed()
+	wantCount := len(seed)
+
+	dbPath := filepath.Join(t.TempDir(), "translattey.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open(%q) returned error %v, want nil", dbPath, err)
+	}
+	defer func() { _ = db.Close() }()
+
+	if _, err := db.Exec(`CREATE TABLE languages (
+		code TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		target_only INTEGER NOT NULL DEFAULT 0
+	)`); err != nil {
+		t.Fatalf("creating languages table returned error %v, want nil", err)
+	}
+
+	// Seed the table with the compiled catalog, mirroring the migration.
+	for _, row := range seed {
+		flag := 0
+		if row.TargetOnly {
+			flag = 1
+		}
+		if _, err := db.Exec(
+			`INSERT OR IGNORE INTO languages (code, name, target_only) VALUES (?, ?, ?)`,
+			row.Code, row.Name, flag,
+		); err != nil {
+			t.Fatalf("seeding language %q returned error %v, want nil", row.Code, err)
+		}
+	}
+
+	if err := LoadCatalog(db); err != nil {
+		t.Fatalf("LoadCatalog() returned error %v, want nil", err)
+	}
+
+	// The loaded catalog matches the compiled seed.
+	if got := Count(); got != wantCount {
+		t.Errorf("Count() after LoadCatalog = %d, want %d", got, wantCount)
+	}
+
+	// Spot-check individual languages survived the round trip.
+	byCode := make(map[string]Language, len(All()))
+	for _, l := range All() {
+		byCode[l.Code] = l
+	}
+	if got := byCode["EN"]; got != (Language{Code: "EN", Name: "English"}) {
+		t.Errorf("All()[EN] = %+v, want {EN English}", got)
+	}
+	if got := byCode["ZH-HANS"]; got != (Language{Code: "ZH-HANS", Name: "Chinese (simplified)"}) {
+		t.Errorf("All()[ZH-HANS] = %+v, want {ZH-HANS Chinese (simplified)}", got)
+	}
+
+	// The target-only flag round-trips: ZH-HANS is a valid target but not a
+	// valid source, while EN is valid as both.
+	if !ValidTarget("ZH-HANS") {
+		t.Error(`ValidTarget("ZH-HANS") = false, want true`)
+	}
+	if ValidSource("ZH-HANS") {
+		t.Error(`ValidSource("ZH-HANS") = true for target-only code, want false`)
+	}
+	if !ValidSource("EN") {
+		t.Error(`ValidSource("EN") = false, want true`)
+	}
+}
+
+// TestLoadCatalogErrorsOnEmptyTable covers the loader's guard: a languages
+// table that exists but holds no rows is an error, not a silent empty catalog.
+func TestLoadCatalogErrorsOnEmptyTable(t *testing.T) {
+	origCatalog, origTargetOnly := catalog, targetOnlyCodes
+	defer func() {
+		catalog, targetOnlyCodes = origCatalog, origTargetOnly
+	}()
+
+	dbPath := filepath.Join(t.TempDir(), "empty.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open(%q) returned error %v, want nil", dbPath, err)
+	}
+	defer func() { _ = db.Close() }()
+
+	if _, err := db.Exec(`CREATE TABLE languages (
+		code TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		target_only INTEGER NOT NULL DEFAULT 0
+	)`); err != nil {
+		t.Fatalf("creating languages table returned error %v, want nil", err)
+	}
+
+	if err := LoadCatalog(db); err == nil {
+		t.Error("LoadCatalog() = nil for an empty languages table, want an error")
 	}
 }
