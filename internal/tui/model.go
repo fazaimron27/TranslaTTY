@@ -196,6 +196,7 @@ func New(cfg *config.Config, svc *translate.Service, clip ClipboardWriter) *Mode
 	}
 
 	m.Source = textarea.New()
+	m.Source.ShowLineNumbers = false
 	m.Source.SetValue("")
 	// The source pane owns the keyboard at startup, so focus the editor
 	// right away. The cursor-blink command Focus returns is cosmetic and is
