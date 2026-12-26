@@ -181,7 +181,7 @@ func New(cfg *config.Config, svc *translate.Service, clip ClipboardWriter) *Mode
 
 	m.TranslationView = viewport.New(
 		viewport.WithWidth(defaultWidth),
-		viewport.WithHeight(defaultHeight-statusBarHeight),
+		viewport.WithHeight(defaultHeight-footerHeight),
 	)
 
 	m.PaneRegions = computePaneRegions(m.width, m.height)

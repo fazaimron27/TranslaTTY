@@ -41,8 +41,9 @@ func TestClickSourcePaneFocusesSource(t *testing.T) {
 	m := newMouseModel(t)
 	m.Focus = FocusHistory
 
-	// With the 80x24 default window the source pane occupies rows 0-5.
-	m = sendMouse(t, m, tea.MouseClickMsg{X: 5, Y: 2, Button: tea.MouseLeft})
+	// With the 80x24 default window the canvas margin and 4-row header put
+	// the source pane at rows 6-8.
+	m = sendMouse(t, m, tea.MouseClickMsg{X: 5, Y: 7, Button: tea.MouseLeft})
 
 	if m.Focus != FocusSource {
 		t.Errorf("Focus = %v after clicking source pane, want FocusSource", m.Focus)
@@ -53,8 +54,9 @@ func TestClickTargetPaneFocusesTarget(t *testing.T) {
 	m := newMouseModel(t)
 	m.Focus = FocusHistory
 
-	// The target pane occupies rows 6-12.
-	m = sendMouse(t, m, tea.MouseClickMsg{X: 5, Y: 8, Button: tea.MouseLeft})
+	// The target pane occupies rows 10-12, below the source pane and the
+	// spacing row between the stacked editors.
+	m = sendMouse(t, m, tea.MouseClickMsg{X: 5, Y: 11, Button: tea.MouseLeft})
 
 	if m.Focus != FocusTarget {
 		t.Errorf("Focus = %v after clicking target pane, want FocusTarget", m.Focus)
@@ -65,8 +67,9 @@ func TestClickOutsidePanesKeepsFocus(t *testing.T) {
 	m := newMouseModel(t)
 	m.Focus = FocusTarget
 
-	// Row 23 is the status line, outside every pane rectangle.
-	m = sendMouse(t, m, tea.MouseClickMsg{X: 5, Y: 23, Button: tea.MouseLeft})
+	// Row 22 is the canvas padding below the 3-row footer, outside every
+	// pane rectangle.
+	m = sendMouse(t, m, tea.MouseClickMsg{X: 5, Y: 22, Button: tea.MouseLeft})
 
 	if m.Focus != FocusTarget {
 		t.Errorf("Focus = %v after clicking outside panes, want FocusTarget unchanged", m.Focus)
@@ -77,7 +80,7 @@ func TestWheelOverHistoryMovesSelection(t *testing.T) {
 	m := newMouseModel(t)
 	m.HistoryIndex = 0
 
-	// The history pane occupies rows 13-22.
+	// The history pane occupies rows 14-18.
 	m = sendMouse(t, m, tea.MouseWheelMsg{X: 5, Y: 15, Button: tea.MouseWheelDown})
 
 	if m.HistoryIndex != 1 {
@@ -97,14 +100,14 @@ func TestWheelOverTranslationScrollsPane(t *testing.T) {
 	m := newMouseModel(t)
 	m.TargetScroll = 0
 
-	// The target pane occupies rows 6-12.
-	m = sendMouse(t, m, tea.MouseWheelMsg{X: 5, Y: 8, Button: tea.MouseWheelDown})
+	// The target pane occupies rows 10-12.
+	m = sendMouse(t, m, tea.MouseWheelMsg{X: 5, Y: 11, Button: tea.MouseWheelDown})
 
 	if m.TargetScroll != 1 {
 		t.Errorf("TargetScroll = %d after wheel down over translation, want 1", m.TargetScroll)
 	}
 
-	m = sendMouse(t, m, tea.MouseWheelMsg{X: 5, Y: 8, Button: tea.MouseWheelUp})
+	m = sendMouse(t, m, tea.MouseWheelMsg{X: 5, Y: 11, Button: tea.MouseWheelUp})
 	if m.TargetScroll != 0 {
 		t.Errorf("TargetScroll = %d after wheel up over translation, want 0", m.TargetScroll)
 	}
@@ -114,8 +117,8 @@ func TestWheelOverSourceScrollsPane(t *testing.T) {
 	m := newMouseModel(t)
 	m.SourceScroll = 0
 
-	// The source pane occupies rows 0-5.
-	m = sendMouse(t, m, tea.MouseWheelMsg{X: 5, Y: 2, Button: tea.MouseWheelDown})
+	// The source pane occupies rows 6-8.
+	m = sendMouse(t, m, tea.MouseWheelMsg{X: 5, Y: 7, Button: tea.MouseWheelDown})
 
 	if m.SourceScroll != 1 {
 		t.Errorf("SourceScroll = %d after wheel down over source, want 1", m.SourceScroll)

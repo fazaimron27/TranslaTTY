@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/fazaimron27/TranslaTTY/internal/config"
 	"github.com/fazaimron27/TranslaTTY/internal/store"
@@ -86,7 +87,7 @@ func TestInitLoadsHistory(t *testing.T) {
 
 	p := tea.NewProgram(m,
 		tea.WithInput(gatedInput{gate: seen, reader: strings.NewReader("\x03")}),
-		tea.WithWindowSize(80, 24),
+		tea.WithWindowSize(80, 30),
 		tea.WithOutput(io.Discard),
 	)
 	final, err := p.Run()
@@ -124,39 +125,43 @@ func TestResizeComputesPaneRegions(t *testing.T) {
 		t.Fatalf("PaneRegions has %d panes, want 3", len(model.PaneRegions))
 	}
 
-	var covered int
-	for _, focus := range []Focus{FocusSource, FocusTarget, FocusHistory} {
-		r, ok := model.PaneRegions[focus]
-		if !ok {
-			t.Fatalf("PaneRegions missing a rect for focus %d", focus)
-		}
-		if r.Dx() != width {
-			t.Errorf("pane %d width = %d, want %d", focus, r.Dx(), width)
-		}
-		if r.Dy() <= 0 {
-			t.Errorf("pane %d height = %d, want > 0", focus, r.Dy())
-		}
-		covered += r.Dy()
-	}
-	// The three panes tile the window minus the one-row status bar.
-	if covered != height-1 {
-		t.Errorf("panes cover %d rows, want %d (window minus status bar)", covered, height-1)
-	}
-
+	// The canvas insets every pane by the canvas margin on each side.
+	paneWidth := width - 2*canvasMargin
 	source := model.PaneRegions[FocusSource]
 	target := model.PaneRegions[FocusTarget]
 	history := model.PaneRegions[FocusHistory]
-	if source.Min.Y != 0 {
-		t.Errorf("source pane starts at y = %d, want 0", source.Min.Y)
+	for _, pane := range []struct {
+		name string
+		rect uv.Rectangle
+	}{{"source", source}, {"target", target}, {"history", history}} {
+		if pane.rect.Dx() != paneWidth {
+			t.Errorf("%s pane width = %d, want %d", pane.name, pane.rect.Dx(), paneWidth)
+		}
+		if pane.rect.Dy() <= 0 {
+			t.Errorf("%s pane height = %d, want > 0", pane.name, pane.rect.Dy())
+		}
+		if pane.rect.Min.X != canvasMargin {
+			t.Errorf("%s pane starts at x = %d, want %d", pane.name, pane.rect.Min.X, canvasMargin)
+		}
 	}
-	if target.Min.Y != source.Max.Y {
-		t.Errorf("target pane starts at y = %d, want %d (end of source)", target.Min.Y, source.Max.Y)
+
+	// Below the 4-row header and above the 3-row footer, with the one-row
+	// spacing the body split leaves between the editor band and history.
+	if source.Min.Y != canvasMargin+headerHeight {
+		t.Errorf("source pane starts at y = %d, want %d (canvas margin + header)",
+			source.Min.Y, canvasMargin+headerHeight)
 	}
-	if history.Min.Y != target.Max.Y {
-		t.Errorf("history pane starts at y = %d, want %d (end of target)", history.Min.Y, target.Max.Y)
+	if target.Min.Y != source.Max.Y+layoutSpacing {
+		t.Errorf("target pane starts at y = %d, want %d (end of source + spacing)",
+			target.Min.Y, source.Max.Y+layoutSpacing)
 	}
-	if history.Max.Y != height-1 {
-		t.Errorf("history pane ends at y = %d, want %d", history.Max.Y, height-1)
+	if history.Min.Y != target.Max.Y+layoutSpacing {
+		t.Errorf("history pane starts at y = %d, want %d (end of target + spacing)",
+			history.Min.Y, target.Max.Y+layoutSpacing)
+	}
+	if history.Max.Y != height-canvasMargin-footerHeight {
+		t.Errorf("history pane ends at y = %d, want %d (window minus footer and margin)",
+			history.Max.Y, height-canvasMargin-footerHeight)
 	}
 }
 

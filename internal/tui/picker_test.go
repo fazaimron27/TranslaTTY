@@ -235,6 +235,28 @@ func TestPickerArrowsMoveIndexClamped(t *testing.T) {
 	}
 }
 
+func TestPickerOverlayKeepsHeaderAndFooter(t *testing.T) {
+	m := newKeyModel(t)
+	pressKey(t, m, ctrlKey('l'))
+	if m.Picker == nil {
+		t.Fatal("Picker = nil after Ctrl+L, want a picker")
+	}
+
+	view := ansi.Strip(m.View().Content)
+	for _, want := range []string{
+		"translattey ~ ",                  // the canvas keeps its border
+		" TranslaTTY · DeepL Translator ", // render/1 keeps the header
+		" Source language · ",             // the picker block title
+		"Filter: type to filter",          // the picker filter note
+		"CODE", "TARGET LANGUAGE",         // the picker table headers
+		"type: filter  |  arrows: move", // the picker footer hints
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("picker overlay missing %q:\n%s", want, view)
+		}
+	}
+}
+
 func TestPickerHighlightMatchesFilter(t *testing.T) {
 	m := newKeyModel(t)
 	pressKey(t, m, ctrlKey('l'))

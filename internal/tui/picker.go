@@ -14,6 +14,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/fazaimron27/TranslaTTY/internal/languages"
 )
@@ -210,34 +211,26 @@ func fillBetween(left, right string, width int) string {
 // purple rounded panel titled with the picker's kind and the number of
 // matches, the filter shown on the right of the title row, CODE and TARGET
 // LANGUAGE column headers, and one row per language with the filter matches
-// highlighted and the selected row inverted.
-func (m *Model) renderPicker(p palette) string {
+// highlighted and the selected row inverted. The rect is the body region of
+// the frame layout.
+func (m *Model) renderPicker(p palette, rect uv.Rectangle) string {
 	picker := m.Picker
 	if picker == nil {
 		return ""
 	}
 
-	width := m.width
-	if width < 1 {
-		width = defaultWidth
-	}
-	height := m.height - statusBarHeight
-	if height < 1 {
-		height = defaultHeight - statusBarHeight
-	}
-
-	innerWidth := max(width-paneChromeWidth, 1)
-	maxLines := max(height-paneBorderRows-panePaddingTop-panePaddingBottom, 1)
+	innerWidth := max(rect.Dx()-2, 1)
+	contentWidth := max(innerWidth-panePaddingLeft-panePaddingRight, 1)
 
 	query := strings.TrimSpace(picker.Filter.Value())
 	matchStyle := p.paint(p.warning).Bold(true)
 	rowStyle := p.paint(p.textDim)
 	selectedStyle := lipgloss.NewStyle().
-		Background(p.cyan).
 		Foreground(p.canvas).
+		Background(p.cyan).
 		Bold(true)
 
-	lines := make([]string, 0, maxLines+1)
+	lines := make([]string, 0, 64)
 
 	// The title row: the kind and the match count on the left, the current
 	// filter on the right, mirroring the widget's block title and titles.
@@ -246,10 +239,10 @@ func (m *Model) renderPicker(p palette) string {
 	if query != "" {
 		filterLabel = query
 	}
-	lines = append(lines, fillBetween(
+	titleLine := fillBetween(
 		p.paint(p.purple).Bold(true).Render(title),
-		p.paint(p.textDim).Render("Filter: "+filterLabel),
-		innerWidth))
+		p.paint(p.textDim).Render(" Filter: "+filterLabel+" "),
+		innerWidth-2)
 
 	// The column headers, mirroring the CODE / TARGET LANGUAGE header of
 	// FluenTUI's picker table.
@@ -267,18 +260,19 @@ func (m *Model) renderPicker(p palette) string {
 			code := fmt.Sprintf("%-*s", pickerCodeColumnWidth, strings.ToUpper(l.Code))
 			row := highlightMatch(code, query, matchStyle) + "  " +
 				highlightMatch(l.Name, query, matchStyle)
-			lines = append(lines, truncate(marker+rowStyle.Render(row), innerWidth))
+			lines = append(lines, truncate(marker+rowStyle.Render(row), contentWidth))
 		}
 	}
 
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(p.purple).
-		Foreground(p.text).
-		Background(p.canvas).
-		Padding(panePaddingTop, panePaddingRight, panePaddingBottom, panePaddingLeft).
-		Width(width).
-		Height(height)
-
-	return box.Render(strings.Join(lines[:min(len(lines), maxLines)], "\n"))
+	spec := boxSpec{
+		border:    lipgloss.RoundedBorder(),
+		borderFG:  p.purple,
+		title:     titleLine,
+		bg:        p.canvas,
+		padTop:    panePaddingTop,
+		padRight:  panePaddingRight,
+		padBottom: panePaddingBottom,
+		padLeft:   panePaddingLeft,
+	}
+	return renderBox(spec, strings.Join(lines, "\n"), rect.Dx(), rect.Dy())
 }
