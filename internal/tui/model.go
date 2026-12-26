@@ -196,7 +196,8 @@ func (m *Model) Init() tea.Cmd {
 }
 
 // Update routes messages to the panes and model state. Keyboard handling
-// lives in handleKey (keys.go); mouse hit-testing lands in a later task.
+// lives in handleKey (keys.go) and mouse hit-testing in handleMouse
+// (mouse.go).
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 
@@ -208,6 +209,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+
+	case tea.MouseClickMsg, tea.MouseWheelMsg:
+		updated, cmd := handleMouse(msg, *m)
+		return &updated, cmd
 
 	case historyLoadedMsg:
 		if msg.Err != nil {
