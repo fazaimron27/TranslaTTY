@@ -12,6 +12,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/viewport"
 	"charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/fazaimron27/TranslaTTY/internal/config"
@@ -269,7 +270,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.DetectedSourceLang = msg.Result.DetectedSourceLang
 			if msg.Result.Translation != nil {
 				m.TranslatedText = msg.Result.Translation.TranslatedText
-				m.TranslationView.SetContent(m.TranslatedText)
+				m.refreshTranslationContent()
 				m.History = mergeHistory(
 					[]store.Translation{*msg.Result.Translation}, m.History)
 				m.HistoryIndex = 0
@@ -319,6 +320,28 @@ func (m *Model) resizePanes() {
 		m.TranslationView.SetWidth(w)
 		m.TranslationView.SetHeight(h)
 	}
+	// The viewport renders content lines as-is, so the translation is
+	// re-wrapped at the new pane width on every resize.
+	m.refreshTranslationContent()
+}
+
+// wrapTranslation word-wraps translation text to width display cells, the way
+// FluenTUI's Paragraph widget wraps (wrap: true): the bubbles v2 viewport
+// renders lines as-is, so long lines would otherwise clip at the pane edge
+// while the source editor wraps.
+func wrapTranslation(text string, width int) string {
+	if text == "" || width <= 0 {
+		return text
+	}
+	return lipgloss.NewStyle().Width(width).Render(text)
+}
+
+// refreshTranslationContent re-wraps the current translation at the pane's
+// inner width and pushes it into the viewport. Called when a translation
+// result arrives and on every resize.
+func (m *Model) refreshTranslationContent() {
+	w, _ := paneInnerSize(m.PaneRegions[FocusTarget])
+	m.TranslationView.SetContent(wrapTranslation(m.TranslatedText, w))
 }
 
 // currentRequestContext snapshots the state a new translation request would
