@@ -622,6 +622,11 @@ func centerStyled(s string, width int) string {
 
 // truncate cuts s to at most width display cells, appending an ellipsis when
 // it had to cut.
+// truncate cuts s to at most width display cells, appending an ellipsis when
+// it had to cut. It delegates to x/ansi's single-pass Truncate: the previous
+// shrinking loop recomputed the display width of every remaining prefix,
+// making truncation quadratic in string length — long history rows (the
+// normal case after translating a long text) made every frame take seconds.
 func truncate(s string, width int) string {
 	if width <= 0 {
 		return ""
@@ -629,9 +634,5 @@ func truncate(s string, width int) string {
 	if lipgloss.Width(s) <= width {
 		return s
 	}
-	runes := []rune(s)
-	for lipgloss.Width(string(runes)) > width-1 && len(runes) > 0 {
-		runes = runes[:len(runes)-1]
-	}
-	return string(runes) + "…"
+	return ansi.Truncate(s, width, "…")
 }
