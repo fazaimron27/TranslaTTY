@@ -263,60 +263,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// View renders the panes and the status line. The styled, border-drawn view
-// lands in a later task; this pass keeps the structure the hit-tested layout
-// describes.
-func (m *Model) View() tea.View {
-	var b strings.Builder
-
-	fmt.Fprintf(&b, "Source (%s)\n", m.SourceLang)
-	b.WriteString(m.Source.View())
-	b.WriteString("\n")
-
-	fmt.Fprintf(&b, "Translation (%s)\n", m.TargetLang)
-	content := m.TranslatedText
-	if content == "" && m.Status == StatusTranslating {
-		content = "Translating..."
-	}
-	b.WriteString(content)
-	b.WriteString("\n")
-
-	fmt.Fprintf(&b, "History (%d)\n", len(m.History))
-	for _, t := range m.History {
-		fmt.Fprintf(&b, "  %s -> %s\n", t.SourceText, t.TranslatedText)
-	}
-
-	b.WriteString(m.statusLine())
-
-	return tea.NewView(b.String())
-}
-
-// statusLine renders the one-row status line: the current message when set,
-// otherwise the bare status.
-func (m *Model) statusLine() string {
-	if m.Message != "" {
-		return m.Message + "\n"
-	}
-	status := "idle"
-	switch m.Status {
-	case StatusTranslating:
-		status = "translating"
-	case StatusError:
-		status = "error"
-	}
-	return status + "\n"
-}
-
-// resizePanes sizes the source editor and translation viewport to their pane
-// regions.
+// resizePanes sizes the source editor and translation viewport to the room
+// their pane region leaves once the view's border and padding are taken out.
 func (m *Model) resizePanes() {
 	if r, ok := m.PaneRegions[FocusSource]; ok {
-		m.Source.SetWidth(r.Dx())
-		m.Source.SetHeight(r.Dy())
+		w, h := paneInnerSize(r)
+		m.Source.SetWidth(w)
+		m.Source.SetHeight(h)
 	}
 	if r, ok := m.PaneRegions[FocusTarget]; ok {
-		m.TranslationView.SetWidth(r.Dx())
-		m.TranslationView.SetHeight(r.Dy())
+		w, h := paneInnerSize(r)
+		m.TranslationView.SetWidth(w)
+		m.TranslationView.SetHeight(h)
 	}
 }
 
