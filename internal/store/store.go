@@ -65,6 +65,27 @@ const (
 	tableInfoSQL = "PRAGMA table_info(translations)"
 
 	userVersionSQL = "PRAGMA user_version"
+
+	// translationColumns is the shared projection for reads: the full row in
+	// the column order the scan helpers below expect.
+	translationColumns = `id, source_lang, target_lang, source_text, translated_text,
+		detected_source_lang, formality, inserted_at`
+
+	// lookupSQL finds the most recent translation for a cache key, mirroring
+	// FluenTUI's lookup which orders by recency so a re-inserted key wins.
+	lookupSQL = `SELECT ` + translationColumns + ` FROM translations
+	WHERE source_lang = ? AND target_lang = ? AND source_text = ? AND formality = ?
+	ORDER BY inserted_at DESC, id DESC LIMIT 1`
+
+	insertSQL = `INSERT OR IGNORE INTO translations (
+		source_lang, target_lang, source_text, translated_text,
+		detected_source_lang, formality, inserted_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?)`
+
+	changesSQL = "SELECT changes()"
+
+	listHistorySQL = `SELECT ` + translationColumns + ` FROM translations
+	ORDER BY inserted_at DESC, id DESC LIMIT ?`
 )
 
 // columnMigrations names the columns added after the original schema, paired
@@ -235,6 +256,146 @@ func (s *Store) Path() string { return s.path }
 // Close releases the database handle. Closing twice returns the error
 // database/sql reports for the second call.
 func (s *Store) Close() error { return s.db.Close() }
+
+// InsertStatus says whether InsertTranslation wrote a new row or found one
+// already there.
+type InsertStatus int
+
+const (
+	// InsertInserted means the INSERT wrote a new row (changes() == 1).
+	InsertInserted InsertStatus = iota
+	// InsertExisting means the unique index rejected the insert because the
+	// cache key was already present.
+	InsertExisting
+)
+
+// LookupTranslation returns the most recent translation matching the cache
+// key, or (nil, nil) when no row matches — the cache-miss case mirrors
+// FluenTUI's :not_found reply rather than an error.
+func (s *Store) LookupTranslation(sourceLang, targetLang, sourceText, formality string) (*Translation, error) {
+	var t Translation
+	var detected sql.NullString
+	err := s.db.QueryRow(
+		lookupSQL, sourceLang, targetLang, sourceText, formality,
+	).Scan(&t.ID, &t.SourceLang, &t.TargetLang, &t.SourceText, &t.TranslatedText,
+		&detected, &t.Formality, &t.InsertedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	t.DetectedSourceLang = nullStringPtr(detected)
+	return &t, nil
+}
+
+// InsertTranslation stores t unless its cache key already exists, then
+// returns the authoritative row for that key — freshly inserted or already
+// present — along with which of the two happened.
+//
+// The insert, the changes() read, and the re-fetch run in one transaction so
+// they share a single SQLite connection: changes() is per-connection, so
+// issuing them on pooled connections separately could report another
+// statement's change count.
+func (s *Store) InsertTranslation(t Translation) (*Translation, InsertStatus, error) {
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(
+		insertSQL, t.SourceLang, t.TargetLang, t.SourceText, t.TranslatedText,
+		t.DetectedSourceLang, t.Formality, t.InsertedAt,
+	); err != nil {
+		return nil, 0, err
+	}
+
+	var changes int
+	if err := tx.QueryRow(changesSQL).Scan(&changes); err != nil {
+		return nil, 0, err
+	}
+	status := InsertExisting
+	if changes == 1 {
+		status = InsertInserted
+	}
+
+	stored, err := scanTranslation(tx.QueryRow(
+		lookupSQL, t.SourceLang, t.TargetLang, t.SourceText, t.Formality,
+	))
+	if err != nil {
+		return nil, 0, err
+	}
+	if stored == nil {
+		// Unreachable: INSERT OR IGNORE either wrote the row or the key
+		// already existed, and both leave a row for the lookup to find.
+		return nil, 0, fmt.Errorf("inserted row for %s/%s %q (%s) not found after insert",
+			t.SourceLang, t.TargetLang, t.SourceText, t.Formality)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, 0, err
+	}
+	return stored, status, nil
+}
+
+// ListHistory returns up to limit translations, newest first by inserted_at,
+// breaking ties on id descending.
+func (s *Store) ListHistory(limit int) ([]Translation, error) {
+	rows, err := s.db.Query(listHistorySQL, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Translation
+	for rows.Next() {
+		t, err := scanTranslation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// rowScanner is the subset of *sql.Row and *sql.DB the row scanners share.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanTranslation scans one row of the shared translation projection,
+// turning a NULL detected_source_lang into a nil pointer. It returns
+// (nil, nil) when the query matched no rows.
+func scanTranslation(row rowScanner) (*Translation, error) {
+	var (
+		t        Translation
+		detected sql.NullString
+	)
+	err := row.Scan(&t.ID, &t.SourceLang, &t.TargetLang, &t.SourceText, &t.TranslatedText,
+		&detected, &t.Formality, &t.InsertedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	t.DetectedSourceLang = nullStringPtr(detected)
+	return &t, nil
+}
+
+// nullStringPtr converts a sql.NullString into a *string, preserving the
+// distinction between NULL and the empty string.
+func nullStringPtr(n sql.NullString) *string {
+	if !n.Valid {
+		return nil
+	}
+	s := n.String
+	return &s
+}
 
 // ensureDir creates the directory holding the database, mirroring the
 // File.mkdir_p step of FluenTUI's init.

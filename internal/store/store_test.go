@@ -306,6 +306,213 @@ func TestOpenIsIdempotentForVersion2(t *testing.T) {
 	}
 }
 
+// TestLookupMissReturnsNil covers the cache-miss path: looking up a cache
+// key that was never inserted reports (nil, nil), mirroring FluenTUI's
+// :not_found reply, rather than an error.
+func TestLookupMissReturnsNil(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "translattey.db")
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open(%q) returned error %v, want nil", path, err)
+	}
+	defer closeStore(t, s)
+
+	got, err := s.LookupTranslation("EN", "FR", "hello", "default")
+	if err != nil {
+		t.Fatalf("LookupTranslation returned error %v, want nil", err)
+	}
+	if got != nil {
+		t.Errorf("LookupTranslation = %+v, want nil for a missing key", *got)
+	}
+}
+
+// TestInsertThenLookupRoundTrip covers the happy path: a translation goes in
+// and comes back out with every field intact, including the nullable
+// DetectedSourceLang pointer.
+func TestInsertThenLookupRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "translattey.db")
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open(%q) returned error %v, want nil", path, err)
+	}
+	defer closeStore(t, s)
+
+	detected := "EN"
+	want := Translation{
+		SourceLang:         "EN",
+		TargetLang:         "FR",
+		SourceText:         "hello",
+		TranslatedText:     "bonjour",
+		DetectedSourceLang: &detected,
+		Formality:          "formal",
+		InsertedAt:         "2026-01-01T00:00:00Z",
+	}
+
+	inserted, status, err := s.InsertTranslation(want)
+	if err != nil {
+		t.Fatalf("InsertTranslation returned error %v, want nil", err)
+	}
+	if status != InsertInserted {
+		t.Errorf("InsertStatus = %v, want InsertInserted", status)
+	}
+	if inserted == nil {
+		t.Fatal("InsertTranslation returned nil row, want the inserted row")
+	}
+	if inserted.ID == 0 {
+		t.Errorf("ID = %d, want a row id", inserted.ID)
+	}
+
+	got, err := s.LookupTranslation(want.SourceLang, want.TargetLang, want.SourceText, want.Formality)
+	if err != nil {
+		t.Fatalf("LookupTranslation returned error %v, want nil", err)
+	}
+	if got == nil {
+		t.Fatal("LookupTranslation returned nil, want the inserted row")
+	}
+	if got.ID != inserted.ID {
+		t.Errorf("ID = %d, want %d (as inserted)", got.ID, inserted.ID)
+	}
+	if got.DetectedSourceLang != nil && inserted.DetectedSourceLang != nil &&
+		*got.DetectedSourceLang != *inserted.DetectedSourceLang {
+		t.Errorf("DetectedSourceLang = %q, want %q (as inserted)", *got.DetectedSourceLang, *inserted.DetectedSourceLang)
+	}
+	if got.SourceLang != want.SourceLang {
+		t.Errorf("SourceLang = %q, want %q", got.SourceLang, want.SourceLang)
+	}
+	if got.TargetLang != want.TargetLang {
+		t.Errorf("TargetLang = %q, want %q", got.TargetLang, want.TargetLang)
+	}
+	if got.SourceText != want.SourceText {
+		t.Errorf("SourceText = %q, want %q", got.SourceText, want.SourceText)
+	}
+	if got.TranslatedText != want.TranslatedText {
+		t.Errorf("TranslatedText = %q, want %q", got.TranslatedText, want.TranslatedText)
+	}
+	if got.DetectedSourceLang == nil {
+		t.Errorf("DetectedSourceLang = nil, want a pointer to %q", detected)
+	}
+	if *got.DetectedSourceLang != detected {
+		t.Errorf("DetectedSourceLang = %q, want %q", *got.DetectedSourceLang, detected)
+	}
+	if got.Formality != want.Formality {
+		t.Errorf("Formality = %q, want %q", got.Formality, want.Formality)
+	}
+	if got.InsertedAt != want.InsertedAt {
+		t.Errorf("InsertedAt = %q, want %q", got.InsertedAt, want.InsertedAt)
+	}
+}
+
+// TestInsertDuplicateReturnsExistingWithOneRow covers the duplicate-safe
+// insert: re-inserting the same cache key reports InsertExisting and leaves
+// exactly one row, with the authoritative row returned both times.
+func TestInsertDuplicateReturnsExistingWithOneRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "translattey.db")
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open(%q) returned error %v, want nil", path, err)
+	}
+	defer closeStore(t, s)
+
+	row := Translation{
+		SourceLang:     "EN",
+		TargetLang:     "FR",
+		SourceText:     "hello",
+		TranslatedText: "bonjour",
+		Formality:      "default",
+		InsertedAt:     "2026-01-01T00:00:00Z",
+	}
+
+	first, status, err := s.InsertTranslation(row)
+	if err != nil {
+		t.Fatalf("first InsertTranslation returned error %v, want nil", err)
+	}
+	if status != InsertInserted {
+		t.Errorf("first insert status = %v, want InsertInserted", status)
+	}
+
+	second, status, err := s.InsertTranslation(row)
+	if err != nil {
+		t.Fatalf("second InsertTranslation returned error %v, want nil", err)
+	}
+	if status != InsertExisting {
+		t.Errorf("second insert status = %v, want InsertExisting", status)
+	}
+	if second == nil || first == nil {
+		t.Fatal("InsertTranslation returned a nil row, want the authoritative row")
+	}
+	if *second != *first {
+		t.Errorf("second insert returned %+v, want the same row %+v", *second, *first)
+	}
+
+	if got, want := countRows(t, s.db, "translations"), 1; got != want {
+		t.Errorf("row count = %d, want %d", got, want)
+	}
+}
+
+// TestListHistoryNewestFirst covers the history query: rows come back newest
+// first by inserted_at, breaking ties on id descending.
+func TestListHistoryNewestFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "translattey.db")
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open(%q) returned error %v, want nil", path, err)
+	}
+	defer closeStore(t, s)
+
+	// Inserted oldest to newest; ListHistory must reverse that.
+	inserted := []struct {
+		text string
+		ts   string
+	}{
+		{"three", "2026-01-01T00:00:00Z"},
+		{"two", "2026-01-02T00:00:00Z"},
+		{"one", "2026-01-03T00:00:00Z"},
+	}
+	wantTexts := []string{"one", "two", "three"}
+	for _, row := range inserted {
+		_, _, err := s.InsertTranslation(Translation{
+			SourceLang:     "EN",
+			TargetLang:     "FR",
+			SourceText:     row.text,
+			TranslatedText: "row " + row.text,
+			Formality:      "default",
+			InsertedAt:     row.ts,
+		})
+		if err != nil {
+			t.Fatalf("inserting %q returned error %v, want nil", row.text, err)
+		}
+	}
+
+	got, err := s.ListHistory(10)
+	if err != nil {
+		t.Fatalf("ListHistory returned error %v, want nil", err)
+	}
+	if len(got) != len(wantTexts) {
+		t.Fatalf("ListHistory returned %d rows, want %d", len(got), len(wantTexts))
+	}
+	for i, want := range wantTexts {
+		if got[i].SourceText != want {
+			t.Errorf("row %d SourceText = %q, want %q", i, got[i].SourceText, want)
+		}
+	}
+	if got[0].InsertedAt != "2026-01-03T00:00:00Z" {
+		t.Errorf("newest row InsertedAt = %q, want 2026-01-03T00:00:00Z", got[0].InsertedAt)
+	}
+
+	// The limit is honored.
+	limited, err := s.ListHistory(2)
+	if err != nil {
+		t.Fatalf("ListHistory(2) returned error %v, want nil", err)
+	}
+	if len(limited) != 2 {
+		t.Errorf("ListHistory(2) returned %d rows, want 2", len(limited))
+	}
+}
+
 // TestOpenRejectsUnsupportedSchemaVersion covers a database written by a
 // newer build: this one should refuse it rather than risk writing over a
 // schema it does not understand.
