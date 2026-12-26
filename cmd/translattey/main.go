@@ -21,6 +21,11 @@ import (
 	"github.com/fazaimron27/TranslaTTY/internal/tui"
 )
 
+// version is the binary's version. The default is the first release's; the
+// release workflow overrides it at tag build time with -ldflags
+// -X main.version={{.Version}} (see .goreleaser.yml).
+var version = "0.0.1"
+
 func main() {
 	arg := ""
 	if len(os.Args) > 1 {
@@ -33,6 +38,8 @@ func main() {
 		err = runTUI()
 	case "sync-languages":
 		err = runSyncLanguages()
+	case "version":
+		fmt.Println(versionLine())
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand: %q\n", arg)
 		os.Exit(1)
@@ -42,6 +49,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// versionLine is the text the version subcommand prints.
+func versionLine() string {
+	return "translattey " + version
 }
 
 // runTUI loads the config, opens the translation cache, and runs the TUI.

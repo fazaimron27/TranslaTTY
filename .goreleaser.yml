@@ -30,9 +30,10 @@ builds:
       - -trimpath
     ldflags:
       # -s drops the symbol table and -w drops DWARF debug info, both of which
-      # are dead weight in a shipped CLI. cmd/translattey has no ldflags-injected
-      # variables, so only the strip flags are passed.
+      # are dead weight in a shipped CLI. -X stamps the tag version (leading
+      # "v" stripped) into main.version so `translattey version` reports it.
       - -s -w
+      - -X main.version={{.Version}}
     goos:
       - linux
       - darwin

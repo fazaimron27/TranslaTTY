@@ -41,6 +41,15 @@ translattey
 
 Run this in a real terminal emulator because the TUI requires a TTY.
 
+`translattey version` prints the binary's version.
+
+## Releases
+
+Pushing a `v*` tag (e.g. `v0.0.1`) runs the GitHub Actions workflow, which
+builds single binaries for linux/darwin/windows (amd64 + arm64) with
+goreleaser and attaches them to a GitHub Release. The tag version is stamped
+into the binary, so `translattey version` reports it.
+
 ## Keys
 
 | Key | Action |
