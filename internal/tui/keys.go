@@ -6,7 +6,6 @@ package tui
 // FluenTUI.TUI in lib/fluentui/tui.ex.
 
 import (
-	"context"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"charm.land/bubbletea/v2"
 
 	"github.com/fazaimron27/TranslaTTY/internal/config"
+	"github.com/fazaimron27/TranslaTTY/internal/deepl"
 )
 
 // requestIDSeq issues the ids stamped on translation requests so results can
@@ -68,12 +68,13 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 
+	var cmd tea.Cmd
 	switch msg.String() {
 	case "s", "S":
-		m.swapLanguages()
+		cmd = m.swapLanguages()
 
 	case "f", "F":
-		m.cycleFormality()
+		cmd = m.cycleFormality()
 
 	case "j", "down":
 		m.moveHistory(1)
@@ -93,11 +94,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	// Anything else goes to the focused pane.
 	if m.Focus == FocusTarget {
-		var cmd tea.Cmd
-		m.TranslationView, cmd = m.TranslationView.Update(msg)
-		return m, cmd
+		var paneCmd tea.Cmd
+		m.TranslationView, paneCmd = m.TranslationView.Update(msg)
+		return m, tea.Batch(cmd, paneCmd)
 	}
-	return m, nil
+	return m, cmd
 }
 
 // cycleFocus advances focus source -> target -> history -> source, mirroring
@@ -132,8 +133,7 @@ func (m *Model) requestTranslation() tea.Cmd {
 	}
 	sourceText := strings.TrimSpace(m.Source.Value())
 	if sourceText == "" {
-		m.flash("Source text is empty", StatusError)
-		return nil
+		return m.flash("Source text is empty", StatusError)
 	}
 
 	requestID := int(requestIDSeq.Add(1))
@@ -142,24 +142,26 @@ func (m *Model) requestTranslation() tea.Cmd {
 	m.Message = "Translating..."
 	m.MessageExpiresAt = time.Time{}
 
-	sourceLang, targetLang, formality := m.SourceLang, m.TargetLang, m.Formality
-	service := m.Service
-	return func() tea.Msg {
-		result, err := service.Translate(context.Background(), sourceText, sourceLang, targetLang, formality)
-		return translationResultMsg{Result: result, Err: err, RequestID: requestID}
-	}
+	return translateCmd(m.Service, deepl.TranslateRequest{
+		SourceText: sourceText,
+		SourceLang: m.SourceLang,
+		TargetLang: m.TargetLang,
+		Formality:  m.Formality,
+	}, requestID)
 }
 
 // swapLanguages exchanges the source and target language codes, mirroring
-// FluenTUI's swap_languages/1.
-func (m *Model) swapLanguages() {
+// FluenTUI's swap_languages/1. It returns the message-expiry command for the
+// flash it sets.
+func (m *Model) swapLanguages() tea.Cmd {
 	m.SourceLang, m.TargetLang = m.TargetLang, m.SourceLang
-	m.flash("Languages swapped", StatusIdle)
+	return m.flash("Languages swapped", StatusIdle)
 }
 
 // cycleFormality advances the requested formality default -> formal ->
-// informal -> default, mirroring FluenTUI's next_formality/1.
-func (m *Model) cycleFormality() {
+// informal -> default, mirroring FluenTUI's next_formality/1. It returns the
+// message-expiry command for the flash it sets.
+func (m *Model) cycleFormality() tea.Cmd {
 	switch m.Formality {
 	case config.FormalityDefault:
 		m.Formality = config.FormalityFormal
@@ -168,7 +170,7 @@ func (m *Model) cycleFormality() {
 	default:
 		m.Formality = config.FormalityDefault
 	}
-	m.flash("Formality changed", StatusIdle)
+	return m.flash("Formality changed", StatusIdle)
 }
 
 // moveHistory shifts the history selection by delta, clamped to the loaded
@@ -195,18 +197,14 @@ func (m *Model) scrollTarget(delta int) {
 func (m *Model) copyFocused() tea.Cmd {
 	text := m.focusedText()
 	if text == "" {
-		m.flash("Nothing to copy", StatusError)
-		return nil
+		return m.flash("Nothing to copy", StatusError)
 	}
 	if m.Clipboard == nil {
 		// No clipboard wired yet; report success so the status line still
 		// moves.
 		return func() tea.Msg { return clipboardDoneMsg{} }
 	}
-	return func() tea.Msg {
-		err := m.Clipboard.Write([]byte(text))
-		return clipboardDoneMsg{Err: err}
-	}
+	return copyCmd(m.Clipboard, text)
 }
 
 // focusedText returns the text the copy shortcut acts on: the editor content

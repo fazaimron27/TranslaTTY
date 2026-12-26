@@ -191,15 +191,7 @@ func New(cfg *config.Config, svc *translate.Service, clip ClipboardWriter) *Mode
 // Init returns the startup command batch, which loads the translation
 // history from the cache.
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.loadHistoryCmd())
-}
-
-// loadHistoryCmd fetches the recent translation history from the service.
-func (m *Model) loadHistoryCmd() tea.Cmd {
-	return func() tea.Msg {
-		history, err := m.Service.History(historyLimit)
-		return historyLoadedMsg{Translations: history, Err: err}
-	}
+	return tea.Batch(loadHistoryCmd(m.Service))
 }
 
 // Update routes messages to the panes and model state. Keyboard handling
@@ -218,8 +210,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case historyLoadedMsg:
 		if msg.Err != nil {
-			m.flash(fmt.Sprintf("History error: %v", msg.Err), StatusError)
-			break
+			return m, m.flash(fmt.Sprintf("History error: %v", msg.Err), StatusError)
 		}
 		m.History = mergeHistory(m.History, msg.Translations)
 		m.HistoryIndex = clampHistoryIndex(m.HistoryIndex, m.History)
@@ -231,8 +222,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.PendingRequestID = 0
 		if msg.Err != nil {
-			m.flash(msg.Err.Error(), StatusError)
-			break
+			return m, m.flash(msg.Err.Error(), StatusError)
 		}
 		if msg.Result != nil {
 			m.DetectedSourceLang = msg.Result.DetectedSourceLang
@@ -244,19 +234,27 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.HistoryIndex = 0
 			}
 			if msg.Result.Warning != nil {
-				m.flash(msg.Result.Warning.Error(), StatusError)
-			} else {
-				m.Status = StatusIdle
-				m.Message = ""
-				m.MessageExpiresAt = time.Time{}
+				return m, m.flash(msg.Result.Warning.Error(), StatusError)
 			}
+			m.Status = StatusIdle
+			m.Message = ""
+			m.MessageExpiresAt = time.Time{}
 		}
 
 	case clipboardDoneMsg:
 		if msg.Err != nil {
-			m.flash(fmt.Sprintf("Clipboard error: %v", msg.Err), StatusError)
-		} else {
-			m.flash("Copied to clipboard", StatusIdle)
+			return m, m.flash(fmt.Sprintf("Clipboard error: %v", msg.Err), StatusError)
+		}
+		return m, m.flash("Copied to clipboard", StatusIdle)
+
+	case messageExpiredMsg:
+		// Clear the message only if it has not been replaced since the
+		// expiry was scheduled, mirroring FluenTUI's guarded
+		// :clear_expired_message clause.
+		if msg.Message == m.Message {
+			m.Message = ""
+			m.MessageExpiresAt = time.Time{}
+			m.Status = StatusIdle
 		}
 	}
 
@@ -279,11 +277,14 @@ func (m *Model) resizePanes() {
 }
 
 // flash sets a status-line message that expires after messageTTL, mirroring
-// FluenTUI's flash/3.
-func (m *Model) flash(message string, status StatusKind) {
+// FluenTUI's flash/3. It returns the expiry command scheduling
+// messageExpiredMsg so the caller can hand it back to the runtime; Update
+// clears the message only if it has not been replaced by then.
+func (m *Model) flash(message string, status StatusKind) tea.Cmd {
 	m.Message = message
 	m.Status = status
 	m.MessageExpiresAt = time.Now().Add(messageTTL)
+	return expireMessageCmd(message, m.MessageExpiresAt)
 }
 
 // mergeHistory concatenates the existing and loaded history, dropping

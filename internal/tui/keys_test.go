@@ -92,10 +92,11 @@ func TestCtrlTStartsTranslateCommand(t *testing.T) {
 	}
 
 	// An empty editor flashes instead of starting a request, mirroring
-	// FluenTUI's start_translation/1.
+	// FluenTUI's start_translation/1. The flash returns the message-expiry
+	// command, so a non-nil cmd is expected.
 	empty := newKeyModel(t)
-	if cmd := pressKey(t, empty, ctrlKey('t')); cmd != nil {
-		t.Errorf("Ctrl+T with empty source returned cmd, want nil")
+	if cmd := pressKey(t, empty, ctrlKey('t')); cmd == nil {
+		t.Error("Ctrl+T with empty source returned nil cmd, want the message-expiry command")
 	}
 	if empty.Message != "Source text is empty" {
 		t.Errorf("Message = %q after empty Ctrl+T, want %q", empty.Message, "Source text is empty")
@@ -278,10 +279,14 @@ func TestCopyFiresClipboardCommand(t *testing.T) {
 		t.Errorf("clipboard received %q, want %q", clip.written, "Bonjour le monde")
 	}
 
-	// An empty pane has nothing to copy.
+	// An empty pane has nothing to copy; the flash returns the
+	// message-expiry command rather than nil.
 	m.TranslatedText = ""
-	if cmd := pressKey(t, m, printKey("c")); cmd != nil {
-		t.Errorf("c with an empty translation returned cmd, want nil")
+	if cmd := pressKey(t, m, printKey("c")); cmd == nil {
+		t.Error("c with an empty translation returned nil cmd, want the message-expiry command")
+	}
+	if m.Message != "Nothing to copy" {
+		t.Errorf("Message = %q after empty copy, want %q", m.Message, "Nothing to copy")
 	}
 }
 
