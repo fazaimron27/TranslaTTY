@@ -165,6 +165,101 @@ func TestResizeComputesPaneRegions(t *testing.T) {
 	}
 }
 
+func TestPasteMsgInsertsIntoSourceAndInvalidates(t *testing.T) {
+	m := newKeyModel(t)
+	m.Source.SetValue("Hello")
+	m.TranslatedText = "Bonjour"
+	m.TargetScroll = 2
+	m.SourceScroll = 3
+	m.DetectedSourceLang = "EN"
+	m.CompletedRequest = &requestContext{
+		SourceText: "Hello",
+		SourceLang: "auto",
+		TargetLang: "EN",
+		Formality:  config.FormalityDefault,
+	}
+
+	updated, _ := m.Update(tea.PasteMsg{Content: " world"})
+	if _, ok := updated.(*Model); !ok {
+		t.Fatalf("Update returned %T, want *Model", updated)
+	}
+
+	if got := m.Source.Value(); !strings.Contains(got, " world") {
+		t.Errorf("Source.Value() = %q after paste, want it to contain %q", got, " world")
+	}
+	if m.SourceScroll != 0 {
+		t.Errorf("SourceScroll = %d after paste, want 0", m.SourceScroll)
+	}
+	// The pasted text changes the request context, so the completed
+	// translation is invalidated the way FluenTUI's paste clause does.
+	if m.TranslatedText != "" {
+		t.Errorf("TranslatedText = %q after paste, want it invalidated to empty", m.TranslatedText)
+	}
+	if m.TargetScroll != 0 {
+		t.Errorf("TargetScroll = %d after paste, want 0", m.TargetScroll)
+	}
+	if m.DetectedSourceLang != "" {
+		t.Errorf("DetectedSourceLang = %q after paste, want it cleared", m.DetectedSourceLang)
+	}
+	if m.CompletedRequest != nil {
+		t.Errorf("CompletedRequest = %+v after paste, want nil", *m.CompletedRequest)
+	}
+}
+
+func TestInvalidateCompletedTranslationKeepsCurrentResult(t *testing.T) {
+	m := newKeyModel(t)
+	m.Source.SetValue("Hello")
+	m.TranslatedText = "Bonjour"
+	m.DetectedSourceLang = "EN"
+	m.CompletedRequest = &requestContext{
+		SourceText: "Hello",
+		SourceLang: "auto",
+		TargetLang: "EN",
+		Formality:  config.FormalityDefault,
+	}
+
+	// The context still matches, so the translation survives.
+	m.invalidateCompletedTranslation()
+	if m.TranslatedText != "Bonjour" {
+		t.Errorf("TranslatedText = %q with a matching context, want it kept", m.TranslatedText)
+	}
+
+	// Editing the source changes the context, so it is cleared.
+	m.Source.SetValue("Hello again")
+	m.invalidateCompletedTranslation()
+	if m.TranslatedText != "" {
+		t.Errorf("TranslatedText = %q after the context changed, want it cleared", m.TranslatedText)
+	}
+	if m.CompletedRequest != nil {
+		t.Errorf("CompletedRequest = %+v after invalidation, want nil", *m.CompletedRequest)
+	}
+	if m.DetectedSourceLang != "" {
+		t.Errorf("DetectedSourceLang = %q after invalidation, want it cleared", m.DetectedSourceLang)
+	}
+}
+
+func TestSourceKeyInvalidatesCompletedTranslation(t *testing.T) {
+	m := newKeyModel(t)
+	m.Source.SetValue("Hello")
+	m.TranslatedText = "Bonjour"
+	m.CompletedRequest = &requestContext{
+		SourceText: "Hello",
+		SourceLang: "auto",
+		TargetLang: "EN",
+		Formality:  config.FormalityDefault,
+	}
+
+	// Typing into the source pane changes the context, the way
+	// FluenTUI's handle_focused_key(:source) invalidates.
+	pressKey(t, m, printKey("!"))
+	if got := m.Source.Value(); got != "Hello!" {
+		t.Errorf("Source.Value() = %q after typing, want %q", got, "Hello!")
+	}
+	if m.TranslatedText != "" {
+		t.Errorf("TranslatedText = %q after typing into the source, want it invalidated", m.TranslatedText)
+	}
+}
+
 func TestHistoryLoadedMsgPopulatesHistory(t *testing.T) {
 	cfg := testConfig(t)
 	m := New(cfg, &translate.Service{Config: cfg, Store: &fakeStore{}}, nil)

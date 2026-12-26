@@ -90,6 +90,22 @@ type clipboardDoneMsg struct {
 	Err error
 }
 
+// requestContext is the snapshot of the state a translation request was
+// started with, mirroring FluenTUI's pending_request and completed_request
+// maps. A completed translation is only current while the context it was
+// produced for still matches the model, the way
+// FluenTUI's completed_request_current?/1 does.
+type requestContext struct {
+	// SourceText is the trimmed source text the request translated.
+	SourceText string
+	// SourceLang is the source language the request used.
+	SourceLang string
+	// TargetLang is the target language the request used.
+	TargetLang string
+	// Formality is the formality the request used.
+	Formality string
+}
+
 // Model is the TranslaTTY TUI state, the Go port of FluenTUI's %Model{}.
 type Model struct {
 	// Config is the loaded TranslaTTY configuration.
@@ -147,6 +163,13 @@ type Model struct {
 	// PendingRequestID is the id of the in-flight translation request, or 0
 	// when none is.
 	PendingRequestID int
+	// PendingRequest is the context snapshot of the in-flight request, nil
+	// when none is.
+	PendingRequest *requestContext
+	// CompletedRequest is the context snapshot of the request the current
+	// translation was produced for, nil when there is no current
+	// translation.
+	CompletedRequest *requestContext
 	// DetectedSourceLang is the language DeepL detected for the last
 	// translation, empty when the source language was explicit.
 	DetectedSourceLang string
@@ -210,6 +233,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 
+	case tea.PasteMsg:
+		// Terminal paste goes to the source editor, the way FluenTUI's
+		// %Event.Paste{} clause inserts it with textarea_insert_str/2; the
+		// scroll resets and the completed translation invalidates the way
+		// that clause does.
+		m.Source, cmd = m.Source.Update(msg)
+		m.SourceScroll = 0
+		m.invalidateCompletedTranslation()
+		return m, cmd
+
 	case tea.MouseClickMsg, tea.MouseWheelMsg:
 		updated, cmd := handleMouse(msg, *m)
 		return &updated, cmd
@@ -228,6 +261,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.PendingRequestID = 0
 		if msg.Err != nil {
+			m.PendingRequest = nil
 			return m, m.flash(msg.Err.Error(), StatusError)
 		}
 		if msg.Result != nil {
@@ -239,6 +273,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					[]store.Translation{*msg.Result.Translation}, m.History)
 				m.HistoryIndex = 0
 			}
+			// The completed request is the context the result was produced
+			// for, mirroring FluenTUI's finish_translation/4.
+			m.CompletedRequest = m.PendingRequest
+			m.PendingRequest = nil
 			if msg.Result.Warning != nil {
 				return m, m.flash(msg.Result.Warning.Error(), StatusError)
 			}
@@ -280,6 +318,32 @@ func (m *Model) resizePanes() {
 		m.TranslationView.SetWidth(w)
 		m.TranslationView.SetHeight(h)
 	}
+}
+
+// currentRequestContext snapshots the state a new translation request would
+// be started with, mirroring FluenTUI's request_context/1.
+func (m *Model) currentRequestContext() requestContext {
+	return requestContext{
+		SourceText: strings.TrimSpace(m.Source.Value()),
+		SourceLang: m.SourceLang,
+		TargetLang: m.TargetLang,
+		Formality:  m.Formality,
+	}
+}
+
+// invalidateCompletedTranslation clears the shown translation when the
+// request context it was produced for no longer matches the model, the way
+// FluenTUI's invalidate_completed_translation/1 does: editing the source,
+// changing the formality, or pasting text all call it.
+func (m *Model) invalidateCompletedTranslation() {
+	if m.CompletedRequest != nil && *m.CompletedRequest == m.currentRequestContext() {
+		return
+	}
+	m.TranslatedText = ""
+	m.TargetScroll = 0
+	m.DetectedSourceLang = ""
+	m.CompletedRequest = nil
+	m.TranslationView.SetContent("")
 }
 
 // flash sets a status-line message that expires after messageTTL, mirroring

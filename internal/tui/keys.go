@@ -69,10 +69,13 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	// With the source pane focused the textarea owns every remaining key,
 	// so letters like 's' and 'f' type into the editor instead of triggering
-	// the shortcuts below.
+	// the shortcuts below. The scroll resets and the completed translation
+	// invalidates the way FluenTUI's handle_focused_key(:source) does.
 	if m.Focus == FocusSource {
 		var cmd tea.Cmd
 		m.Source, cmd = m.Source.Update(msg)
+		m.SourceScroll = 0
+		m.invalidateCompletedTranslation()
 		return m, cmd
 	}
 
@@ -146,6 +149,12 @@ func (m *Model) requestTranslation() tea.Cmd {
 
 	requestID := int(requestIDSeq.Add(1))
 	m.PendingRequestID = requestID
+	m.PendingRequest = &requestContext{
+		SourceText: sourceText,
+		SourceLang: m.SourceLang,
+		TargetLang: m.TargetLang,
+		Formality:  m.Formality,
+	}
 	m.Status = StatusTranslating
 	m.Message = "Translating..."
 	m.MessageExpiresAt = time.Time{}
@@ -163,6 +172,9 @@ func (m *Model) requestTranslation() tea.Cmd {
 // flash it sets.
 func (m *Model) swapLanguages() tea.Cmd {
 	m.SourceLang, m.TargetLang = m.TargetLang, m.SourceLang
+	// The swap leaves the completed translation behind a context change,
+	// mirroring the completed_request: nil of FluenTUI's do_swap_languages/2.
+	m.CompletedRequest = nil
 	return m.flash("Languages swapped", StatusIdle)
 }
 
@@ -170,6 +182,9 @@ func (m *Model) swapLanguages() tea.Cmd {
 // informal -> default, mirroring FluenTUI's next_formality/1. It returns the
 // message-expiry command for the flash it sets.
 func (m *Model) cycleFormality() tea.Cmd {
+	// The formality change invalidates the completed translation, the way
+	// FluenTUI's handle_focused_key F clause does.
+	m.invalidateCompletedTranslation()
 	switch m.Formality {
 	case config.FormalityDefault:
 		m.Formality = config.FormalityFormal
