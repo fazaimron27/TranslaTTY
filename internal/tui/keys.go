@@ -21,19 +21,28 @@ import (
 // System.unique_integer([:positive, :monotonic]).
 var requestIDSeq atomic.Int64
 
-// handleKey routes one key press through the model's shortcuts. The global
-// keys — quit, focus cycling, translate, and the picker toggle — are handled
-// first; when the source pane owns the keyboard every other key goes to the
-// textarea so letters type into the editor. The remaining shortcuts (swap,
-// formality, history navigation, copy) act on the target and history panes,
-// the way FluenTUI's handle_focused_key/3 does.
+// handleKey routes one key press through the model's shortcuts. While the
+// language picker is open every key routes to it; otherwise the global keys
+// — quit, focus cycling, translate, and the picker toggle — are handled
+// first, and when the source pane owns the keyboard every other key goes to
+// the textarea so letters type into the editor. The remaining shortcuts
+// (swap, formality, history navigation, copy) act on the target and history
+// panes, the way FluenTUI's handle_focused_key/3 does.
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	// While the picker is open it owns the keyboard: typing filters the
+	// list, the arrows move the selection, Enter selects, and Esc closes
+	// without changing anything, mirroring the language_picker clauses of
+	// FluenTUI.TUI.
+	if m.Picker != nil {
+		return m.handlePickerKey(msg)
+	}
+
 	switch msg.String() {
 	case "esc":
 		// Esc closes the picker when it is open and quits otherwise,
 		// mirroring FluenTUI's two esc clauses.
 		if m.LanguagePickerOpen {
-			m.LanguagePickerOpen = false
+			m.closePicker()
 			return m, nil
 		}
 		return m, tea.Quit
@@ -53,9 +62,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 
 	case "ctrl+l":
-		// The picker itself lands in a later task; for now the shortcut
-		// only raises the flag.
-		m.LanguagePickerOpen = true
+		// Open the filterable language picker for the focused pane.
+		m.openPicker()
 		return m, nil
 	}
 

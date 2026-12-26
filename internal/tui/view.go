@@ -156,6 +156,8 @@ func (m *Model) View() tea.View {
 
 // render draws the source, translation, and history panes top to bottom above
 // the status line, tiling the window the way computePaneRegions describes.
+// While the language picker is open it replaces the three panes, the way
+// FluenTUI's render swaps the body for language_picker_widget/1.
 func (m *Model) render() string {
 	regions := m.PaneRegions
 	if len(regions) != 3 || regions[FocusSource].Dy() < 1 {
@@ -163,6 +165,13 @@ func (m *Model) render() string {
 	}
 
 	p := newPalette()
+
+	if m.Picker != nil {
+		return lipgloss.JoinVertical(lipgloss.Left,
+			m.renderPicker(p),
+			m.renderStatus(p),
+		)
+	}
 
 	sourceWidth, sourceHeight := paneInnerSize(regions[FocusSource])
 	translationWidth, translationHeight := paneInnerSize(regions[FocusTarget])

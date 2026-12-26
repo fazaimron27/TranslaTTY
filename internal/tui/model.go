@@ -119,9 +119,10 @@ type Model struct {
 	Formality string
 
 	// LanguagePickerOpen reports whether the language picker overlay is
-	// showing. The picker itself lands in a later task; for now the Ctrl+L
-	// shortcut only toggles this flag.
+	// showing; Picker holds the picker itself while it is open.
 	LanguagePickerOpen bool
+	// Picker is the open language picker, nil when the picker is closed.
+	Picker *PickerModel
 
 	// History holds recent translations, newest first.
 	History []store.Translation
