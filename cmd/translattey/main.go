@@ -21,10 +21,10 @@ import (
 	"github.com/fazaimron27/TranslaTTY/internal/tui"
 )
 
-// version is the binary's version. The default is the first release's; the
+// version is the binary's version. The default is the current release's; the
 // release workflow overrides it at tag build time with -ldflags
 // -X main.version={{.Version}} (see .goreleaser.yml).
-var version = "0.0.1"
+var version = "0.0.11"
 
 func main() {
 	arg := ""

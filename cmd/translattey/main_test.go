@@ -15,10 +15,10 @@ func TestVersionLine(t *testing.T) {
 	}
 }
 
-// TestDefaultVersion is the first release's version; bump it together with
+// TestDefaultVersion is the current release's version; bump it together with
 // the release tag.
 func TestDefaultVersion(t *testing.T) {
-	if version != "0.0.1" {
-		t.Errorf("default version = %q, want 0.0.1", version)
+	if version != "0.0.11" {
+		t.Errorf("default version = %q, want 0.0.11", version)
 	}
 }
