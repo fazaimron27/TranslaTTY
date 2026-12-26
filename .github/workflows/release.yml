@@ -1,0 +1,47 @@
+name: release
+
+# Cut a release whenever a version tag is pushed, e.g. `git tag v1.0.0 &&
+# git push origin v1.0.0`.
+on:
+  push:
+    tags:
+      - "v*"
+
+# Contents write is what lets GoReleaser create the GitHub Release and upload
+# the archives to it.
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # GoReleaser needs the full history (and all tags) to derive the
+          # version and build the changelog; the default shallow clone has
+          # neither.
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          # Track the go directive in go.mod rather than a pinned constant, so
+          # bumping the module does not require editing this workflow.
+          go-version-file: go.mod
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          # Either goreleaser (open source, our case) or goreleaser-pro.
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Pure Go builds, so all six linux/darwin/windows x amd64/arm64
+          # targets cross compile from this single runner with no C toolchain
+          # installed. .goreleaser.yml sets this per build too; this keeps the
+          # surrounding `go mod tidy` hook consistent with it.
+          CGO_ENABLED: "0"

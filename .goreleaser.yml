@@ -1,0 +1,80 @@
+# GoReleaser configuration for translattey.
+#
+# Produces one static binary per platform (linux/darwin/windows x
+# amd64/arm64 = 6 builds), packages them as tar.gz on linux/darwin and zip on
+# windows, and publishes them to the GitHub Release matching the pushed v* tag.
+# The release workflow lives at .github/workflows/release.yml.
+#
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: translattey
+
+before:
+  hooks:
+    # Keep go.sum tidy so a tagged commit always builds from a clean module
+    # graph in CI.
+    - go mod tidy
+
+builds:
+  - id: translattey
+    main: ./cmd/translattey
+    binary: translattey
+    env:
+      # Pure Go builds: the only cgo-flavoured dependency here is SQLite, and
+      # modernc.org/sqlite is a pure Go translation, so CGO is never needed.
+      - CGO_ENABLED=0
+    flags:
+      # Reproducible builds: -trimpath strips the absolute build path from the
+      # binary so two machines produce byte-identical output.
+      - -trimpath
+    ldflags:
+      # -s drops the symbol table and -w drops DWARF debug info, both of which
+      # are dead weight in a shipped CLI. cmd/translattey has no ldflags-injected
+      # variables, so only the strip flags are passed.
+      - -s -w
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: translattey
+    ids:
+      - translattey
+    # {{ .Version }} is the pushed tag with the leading "v" stripped, so tag
+    # v1.2.3 packages as translattey_1.2.3_linux_amd64.tar.gz.
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      # Windows users expect zip; everything else gets tar.gz.
+      - goos: windows
+        formats:
+          - zip
+
+checksum:
+  name_template: "checksums.txt"
+
+snapshot:
+  # Used by `goreleaser release --snapshot` (and `--snapshot --clean`) when
+  # there is no tag to derive a version from, e.g. local dry runs.
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+changelog:
+  use: git
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  footer: >-
+    ---
+
+    Released by [GoReleaser](https://github.com/goreleaser/goreleaser).
